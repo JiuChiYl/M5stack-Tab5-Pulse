@@ -28,6 +28,7 @@ void readTouch(void *) {
     int startX=0,startY=0,anchor=0;
     for(;;) {
         M5.update();
+        pulseClock::serviceRtc();
         const auto touch=M5.Touch.getDetail();
         if(touch.wasPressed()) {
             startX=touch.x;startY=anchor=touch.y;
@@ -102,7 +103,9 @@ void process(const char *line, bool usb) {
         reply(ui::fmt("PULSE LIST y=%d max=%d frames=%u us=%u max_us=%u\n",wifiList::shown,wifiList::maximum,
             unsigned(wifiList::frames),unsigned(wifiList::elapsed),unsigned(wifiList::slowest)));
         reply(ui::fmt("PULSE DEVICE version=%s ssids=%d clock=%d files=%u\n",esp_app_get_description()->version,
-            net::found.count,int(time(nullptr)>1704067200),unsigned(fw::local.size())));
+            net::found.count,int(pulseClock::ready()),unsigned(fw::local.size())));
+        reply(ui::fmt("PULSE TIME source=%d utc=%lld offset=%d rtc_write_error=%d\n",
+            int(pulseClock::source.load()),(long long)time(nullptr),pulseClock::zone,int(pulseClock::rtcFailed.load())));
         reply(ui::fmt("PULSE RADIO step=%d err=%d reason=%d http=%d heap=%u tf=%d\n",
             net::stage.load(),net::error.load(),net::reason.load(),net::response.load(),
             unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),int(prefs::fileLoaded)));
@@ -163,6 +166,7 @@ extern "C" void app_main() {
     cfg.internal_imu=false;
     cfg.internal_mic=false;
     cfg.internal_spk=false;
+    cfg.internal_rtc=true;
     M5.begin(cfg);
     if(M5.Display.width()<M5.Display.height()) M5.Display.setRotation(1);
     net::load();
@@ -197,7 +201,9 @@ extern "C" void app_main() {
     xTaskCreatePinnedToCore(readTouch,"pulse-touch",6144,nullptr,3,nullptr,1);
     ui::splash();
     int64_t nextTick=0,nextProgress=0;
-    bool wifiWasUp=false;
+    time_t displayedSecond=-1;
+    bool wifiWasUp=false,hadTime=false;
+    uint32_t observedSync=0;
     esp_ota_img_states_t state;
     bool pendingValidation=esp_ota_get_state_partition(esp_ota_get_running_partition(),&state)==ESP_OK &&
                            state==ESP_OTA_IMG_PENDING_VERIFY;
@@ -257,6 +263,7 @@ extern "C" void app_main() {
             if(result->action==fw::Action::Verify)
                 reply(result->error==fw::Error::Ok?"PULSE FW READY\n":"PULSE FW REJECTED\n");
             if(result->action==fw::Action::Install && result->error==fw::Error::Ok) {
+                ui::installStrip(100);
                 vTaskDelay(pdMS_TO_TICKS(250));esp_restart();
             }
             if(result->action==fw::Action::Probe) {
@@ -273,7 +280,7 @@ extern "C" void app_main() {
         }
         bool wifiUp=net::address.load()!=0;
         if(wifiUp!=wifiWasUp) {
-            ++ui::revision;
+            ++ui::revision;redraw=true;
             if(ui::page==4 && setup::view==setup::Page::Releases && wifiUp && *net::extra.repo && fw::action==fw::Action::Idle)
                 setup::request(1);
             wifiList::invalidate();
@@ -281,8 +288,24 @@ extern "C" void app_main() {
         }
         if(ui::page==4 && fw::action!=fw::Action::Idle && now>=nextProgress) {
             int progress=fw::percent.load();
-            if(progress!=setup::lastPercent) {setup::lastPercent=progress;setup::dirty=true;}
+            if(progress!=setup::lastPercent) {
+                if(fw::action!=fw::Action::Install) setup::lastPercent=progress;
+                setup::dirty=true;
+            }
             nextProgress=now+300;
+        }
+        auto synced=pulseClock::syncCount.load();
+        if(synced!=observedSync) {
+            // A valid-looking but stale RTC can fail TLS before the first
+            // network fix. Don't leave an automatic retry stuck for 15 min.
+            if(!observedSync && fw::releases.empty()) fw::nextCheck=0;
+            observedSync=synced;
+            if(ui::page==4) setup::dirty=true;
+        }
+        bool haveTime=pulseClock::ready();
+        if(haveTime!=hadTime) {
+            hadTime=haveTime;
+            if(ui::page==4) setup::dirty=true;
         }
         setup::autoLoad(ui::page==4);
         bool catalog=ui::page==4 && setup::view==setup::Page::Releases;
@@ -293,7 +316,14 @@ extern "C" void app_main() {
         if(ui::page==4 && setup::dirty) redraw=true;
         if(prefs::commit()) { ++ui::revision; ++ui::settingsRev; if(ui::page==3) redraw=true; }
         now=net::ms();
-        if(linkState.online!=(now-lastPacket<5000) || (ui::page==4 && setup::view==setup::Page::Network && now>=nextTick)) redraw=true;
+        bool clockPage=ui::page==4 && setup::view==setup::Page::Clock;
+        if(linkState.online!=(now-lastPacket<5000) || (ui::page==4 && (setup::view==setup::Page::Network || clockPage) && now>=nextTick)) redraw=true;
+        time_t second=haveTime?time(nullptr):0;
+        if(second!=displayedSecond && !setup::locked() && !capture && !redraw &&
+           !(wireless && (wifiList::dragging || wifiList::active)) && !(catalog && (feed::held || feed::moving))) {
+            ui::tickClock();
+            displayedSecond=second;
+        }
         if(redraw) {
             linkState.age=(now-lastPacket)/1000;
             linkState.online=now-lastPacket<5000;
@@ -310,6 +340,11 @@ extern "C" void app_main() {
             if(ui::page!=4 || setup::dirty || capture || pageProbe || (now>=nextTick && !(wireless && (wifiList::dragging || wifiList::active)) && !(catalog && (feed::held || feed::moving)))) {
                 setup::dirty=false;
                 ui::render(data,linkState,capture);
+                displayedSecond=second;
+                if(fw::action==fw::Action::Install && !fw::installVisible) {
+                    setup::lastPercent=0;
+                    fw::installVisible=true;
+                }
                 nextTick=now+1000;
             }
             if(pageProbe) {

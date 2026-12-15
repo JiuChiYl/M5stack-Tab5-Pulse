@@ -9,12 +9,15 @@ namespace setup {
 using namespace ui;
 using fw::Action;
 using github::Error;
-enum class Page { Network, Wireless, Server, Proxy, Password, Repo, Releases, Files, Notes, Confirm, Remove };
+enum class Page { Network, Wireless, Server, Proxy, Password, Repo, Releases, Files, Notes, Confirm, Remove, Clock };
 inline Page view=Page::Network;
 inline int parent=3,first=0,focus=0,mode=0;
 inline bool shift=false,symbols=false,peek=false,editingOnly=false,forceOpen=false,dirty=true;
 inline std::atomic<bool> scrollable{false};
 inline int serial=0,lastPercent=-1;
+inline int editZone=pulseClock::defaultZone;
+inline int64_t syncRequested=0;
+inline uint32_t syncBeforeRequest=0;
 inline string note,entry[3],selected;
 inline fw::Item picked;
 inline std::vector<string> lines;
@@ -23,7 +26,7 @@ inline bool selectedLocal=false,fetchingMore=false;
 inline constexpr int visibleLines=7;
 inline const char *message(Error e) {
     switch(e) {
-        case Error::Clock:return L("Clock not synced. Check internet and NTP.","时间未同步，请检查网络和 NTP");
+        case Error::Clock:return L("Set time in Settings > Network > Date & time.","请在设置 > 网络 > 日期和时间中校时");
         case Error::Offline:return L("Connect to Wi-Fi first.","请先连接无线网络");
         case Error::Proxy:return L("Proxy connection failed. Check type and port.","代理连接失败，请检查类型和端口");
         case Error::Connect:return L("Cannot reach GitHub. Check network or proxy.","无法访问 GitHub，请检查网络或代理");
@@ -74,6 +77,7 @@ inline void go(Page target) {
         mode=net::extra.mode;
     }
     if(target==Page::Repo) entry[0]=net::extra.repo;
+    if(target==Page::Clock) {editZone=pulseClock::zone;syncRequested=0;}
 }
 inline void request(int p) {
     if(!*net::extra.repo) {go(Page::Repo);return;}
@@ -95,7 +99,7 @@ inline void autoLoad(bool onSetup) {
     if(onSetup && view==Page::Releases && !feed::blocked &&
         release::needMore(feed::shown/feed::row,size(),fw::more)) {
         request(fw::page+1);
-    } else if(!onSetup && net::ms()>=fw::nextCheck && time(nullptr)>=1704067200) {
+    } else if(!onSetup && net::ms()>=fw::nextCheck && pulseClock::ready()) {
         // Only the public release metadata is requested automatically.
         if(fw::run(Action::Check)) fw::nextCheck=net::ms()+900000;
     }
@@ -160,7 +164,86 @@ inline void network(const Connection &link) {
     else if(link.http==401) tip=L("Server needs a valid token. Edit LAN server.","服务器需要有效令牌，请修改局域网服务器配置");
     else if(link.http==-1) tip=L("Server unavailable. Check address and firewall.","服务器不可用，请检查地址和防火墙");
     else if(link.http==200) tip=L("LAN server connected.","局域网服务器已连接");
-    text(58,647,tip,18,sub,1150);
+    text(58,647,tip,18,sub,898);
+    button(986,617,210,58,L("Date & time","日期和时间"),pulseClock::ready()?mint:gold);
+}
+inline string clockText(bool shortForm=false) {
+    tm t{};
+    if(!pulseClock::local(t,pulseClock::zone)) return shortForm?"--:--":"--:--:--";
+    return shortForm?fmt("%02d:%02d",t.tm_hour,t.tm_min):fmt("%02d:%02d:%02d",t.tm_hour,t.tm_min,t.tm_sec);
+}
+inline void dateTime() {
+    box(24,92,1232,604);
+    nav(L("Date & time","日期和时间"));
+    using pulseClock::Source;
+    auto src=pulseClock::source.load();
+    tm t{};
+    bool valid=pulseClock::local(t,editZone);
+    const char *state=!valid?L("Not set","未校时"):src==Source::Network?L("Network time","网络时间"):
+        src==Source::Manual?L("Manual time","手动时间"):L("Device clock","设备时钟");
+    badge(1220,139,state,valid?mint:gold,340);
+    box(54,193,641,153,bg,18);
+    text(85,235,L("Current device time","当前设备时间"),22,sub,575,Left,bg);
+    text(85,295,valid?fmt("%04d-%02d-%02d    %02d:%02d:%02d",t.tm_year+1900,t.tm_mon+1,t.tm_mday,
+        t.tm_hour,t.tm_min,t.tm_sec):"---- -- --    --:--:--",36,white,580,Left,bg);
+    text(58,401,L("Time zone","时区"),22,sub,167);
+    button(261,370,80,62,"-",blue);
+    text(476,401,fmt("UTC%c%02d:%02d",editZone<0?'-':'+',abs(editZone)/60,abs(editZone)%60),28,white,236,Center);
+    button(613,370,80,62,"+",blue);
+    text(58,476,L("Manual time  /  enter 12 digits","手动校时  /  输入 12 位数字"),22,sub,625);
+    string mask="YYYY-MM-DD  HH:MM";
+    size_t n=0;
+    for(char &c:mask) if(c>='A' && c<='Z' && n<entry[0].size()) c=entry[0][n++];
+    text(58,537,mask,36,entry[0].empty()?faint:mint,625);
+    string tip=L("Leave blank to change only the time zone.","留空可只保存时区");
+    if(pulseClock::rtcFailed) tip=L("RTC write failed. Check time after reboot.","时钟写入失败，重启后请检查时间");
+    if(syncRequested) {
+        if(pulseClock::syncCount!=syncBeforeRequest && valid) syncRequested=0;
+        else tip=net::ms()-syncRequested<18000?L("Syncing via Wi-Fi...","正在通过无线网络校时..."):
+            L("No NTP reply. Set the time manually.","未收到 NTP 响应，请手动校时");
+    }
+    text(58,636,note.empty()?tip:note,18,note.empty()?sub:gold,631);
+    for(int i=0;i<12;i++) {
+        string label=i==9?L("Clear","清空"):i==11?L("Delete","退格"):fmt("%d",(i+1)%11);
+        button(730+i%3*168,193+i/3*99,155,86,label,i==9?gold:i==11?blue:white,false,(i==9||i==11)?22:28);
+    }
+    button(730,599,238,75,L("Sync now","立即校时"),blue);
+    button(982,599,239,75,L("Save","保存"),mint,true);
+}
+inline void clockTap(int x,int y,bool physical) {
+    note.clear();
+    if(y>=370 && y<432) {
+        if(x>=261 && x<341) editZone=std::max(-720,editZone-15);
+        if(x>=613 && x<693) editZone=std::min(840,editZone+15);
+    }
+    if(y>=193 && y<589 && x>=730 && x<1221 && (x-730)%168<155 && (y-193)%99<86) {
+        int i=(y-193)/99*3+(x-730)/168;
+        if(i==9) entry[0].clear();
+        else if(i==11) { if(!entry[0].empty()) entry[0].pop_back(); }
+        else if(entry[0].size()<12) entry[0]+=char('0'+(i+1)%11);
+    }
+    if(!physical || y<599 || y>=674 || x<730 || x>=1221) return;
+    if(x<968) {
+        if(!net::address) {note=message(Error::Offline);return;}
+        syncBeforeRequest=pulseClock::syncCount;
+        pulseClock::resync=true;
+        syncRequested=net::ms();
+        return;
+    }
+    if(x<982) return;
+    auto utc=pulseClock::parseLocal(entry[0],editZone);
+    if(!entry[0].empty() && utc<0) {
+        note=L("Check the date and time. Use YYYYMMDDhhmm.","请按年月日时分输入有效的 12 位数字");return;
+    }
+    if(editZone!=pulseClock::zone && !net::blob("utc_offset",&editZone,sizeof(editZone),true)) {
+        note=L("Cannot save to device storage.","无法保存到机内存储");return;
+    }
+    pulseClock::zone=editZone;
+    if(utc>=0 && !pulseClock::setManual(utc)) {
+        note=L("Cannot set clock.","无法设置时间");return;
+    }
+    if(utc>=0) fw::nextCheck=0;
+    go(Page::Network);
 }
 inline void rail(int x,int top,int h) {
     if(size()<=rows()) return;
@@ -232,6 +315,8 @@ inline void wireless() {
     button(1102,622,109,50,L("Down","向下"),blue,false,18);
 }
 inline const char *progressLabel() {
+    if((fw::action==Action::List || fw::action==Action::Check || fw::action==Action::Download) && !pulseClock::ready())
+        return L("Syncing time via Wi-Fi...","正在通过无线网络校时...");
     switch(fw::action) {
         case Action::Install:return L("Installing. Keep power connected.","正在安装，请保持供电");
         case Action::Check:
@@ -389,6 +474,11 @@ inline void updates() {
         }
     }
 }
+inline void installProgress(int percent) {
+    fillArea(304,496,672,64,panel);
+    text(640,514,fmt("%d%%",percent),22,mint,180,Center);
+    bar(309,539,662,percent,mint);
+}
 inline void modal() {
     bool del=view==Page::Remove;
     auto c=del?pink:mint;
@@ -398,7 +488,7 @@ inline void modal() {
     text(640,334,string(esp_app_get_description()->version)+"   >   "+picked.version,28,c,790,Center);
     text(640,392,picked.source+(picked.tag.empty()?"":"    /    "+picked.tag)+fmt("    /    %.2f MiB",picked.size/1048576.),18,sub,780,Center);
     text(640,440,"SHA-256   "+picked.digest.substr(0,24)+"..."+picked.digest.substr(56),18,faint,792,Center);
-    if(locked()) { bar(309,539,662,fw::percent.load(),mint); return; }
+    if(locked()) { installProgress(fw::percent.load()); return; }
     text(640,498,del?L("Only this download will be removed.","只删除这个下载文件"):
         L("Install trusted builds only. Cancel keeps the file.","仅安装可信来源的固件。取消后文件仍会保留"),18,gold,803,Center);
     button(278,551,335,71,L("Cancel","取消"),sub);
@@ -466,6 +556,7 @@ inline void draw(const Connection &link) {
     if(view==Page::Notes) description();
     else if(dialog()) modal();
     else if(view==Page::Network) network(link);
+    else if(view==Page::Clock) dateTime();
     else if(view==Page::Wireless) wireless();
     else if(keyboard()) form();
     else updates();
@@ -590,8 +681,10 @@ inline bool tap(int x,int y,bool physical) {
         return false;
     }
     if(x>=42 && x<=175 && y>=108 && y<=174) return back();
-    if(view==Page::Network) {
-        if(x>=50 && x<1227 && y>=195 && y<605 && (y-195)%137<118) {
+    if(view==Page::Clock) clockTap(x,y,physical);
+    else if(view==Page::Network) {
+        if(x>=986 && x<1196 && y>=617 && y<675) go(Page::Clock);
+        else if(x>=50 && x<1227 && y>=195 && y<605 && (y-195)%137<118) {
             int row=(y-195)/137;
             go(row==0?Page::Wireless:row==1?Page::Server:Page::Proxy);
         }

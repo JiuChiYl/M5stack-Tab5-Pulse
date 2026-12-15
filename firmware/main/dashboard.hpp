@@ -60,6 +60,10 @@ inline void tabs() {
         text(448+i*125,45,tabs[i],prefs::current.chinese?22:18,selected?mint:sub,113,Center,selected?active:panel);
     }
 }
+inline void drawClock() {
+    if(showUpdate()) text(1191,45,setup::clockText(true),18,white,61,Right,bg);
+    else text(1252,45,setup::clockText(),22,white,110,Right,bg);
+}
 inline void header(const Snapshot &s, const Connection &link) {
     const int bars[] = {12,28,42,24,14};
     for (int i=0;i<5;i++) box(28+i*9,46-bars[i]/2,6,bars[i],mint,3);
@@ -69,7 +73,10 @@ inline void header(const Snapshot &s, const Connection &link) {
     tabs();
     Color status = link.online ? mint : gold;
     screen->fillCircle(918,45,5,status);
-    text(933,45,link.online?(link.usb?"USB":"Wi-Fi"):L("Offline","离线"),link.online?22:18,status,78,Left,bg);
+    // An amber Wi-Fi label means internet access may be available even
+    // while the separate monitoring server is offline.
+    text(933,45,link.online && link.usb?"USB":link.wifi?"Wi-Fi":L("Offline","离线"),
+         link.online || link.wifi?22:18,status,78,Left,bg);
     Color cell=charging?mint:battery<0?faint:battery<=15?pink:battery<30?gold:white;
     for(int i=0;i<2;i++) screen->drawRoundRect(1015+i,34+i,42-2*i,22-2*i,5,cell);
     box(1059,41,3,8,cell,1);
@@ -79,15 +86,15 @@ inline void header(const Snapshot &s, const Connection &link) {
         screen->fillTriangle(1034,55,1043,44,1035,44,bg);
     }
     text(1070,45,battery<0?"--":fmt("%d%%",battery),22,cell,68,Left,bg);
+    drawClock();
     if(showUpdate()) {
-        text(1191,45,link.online?s.time.substr(0,5):"--:--",18,white,61,Right,bg);
         Color tint=mix(bg,mint,42);
         box(1205,18,56,54,tint,16);
         box(1231,29,4,19,mint,2);
         screen->fillTriangle(1223,43,1242,43,1233,53,mint);
         box(1221,57,24,3,mint,1);
         screen->fillCircle(1254,22,7,gold);
-    } else text(1252,45,link.online?s.time:"--:--:--",22,white,110,Right,bg);
+    }
 }
 inline bool updating=false,liveSurface=false;
 inline void processor(const Snapshot &s) {
@@ -292,6 +299,7 @@ inline void settings() {
     badge(1218,639,(prefs::pending||prefs::saving)?L("Saving","保存中"):problem?L("Check TF card","请检查 TF 卡"):tf?L("Saved","已保存"):L("Local","本机设置"),problem?gold:mint);
 }
 inline bool touch(int x,int y,const Snapshot &s,bool physical=true) {
+    if(fw::action==fw::Action::Install) return false;
     if(showUpdate() && x>=1198 && y>=9 && y<82) {
         setup::browseUpdates();page=4;group=0;return true;
     }
@@ -674,8 +682,40 @@ inline void warm(const Snapshot &s,const Connection &link) {
         break;
     }
 }
+// The clock ticks independently even if no monitoring data has ever arrived.
+inline void tickClock() {
+    screen=views[page].canvas;
+    int width=showUpdate()?64:128;
+    fillArea(1136,24,width,40,bg);
+    drawClock();
+    if(accelerated && present(1136,24,width,40)) return;
+    const auto pixels=static_cast<lgfx::swap565_t *>(screen->getBuffer());
+    M5.Display.startWrite();
+    for(int y=24;y<64;y++) M5.Display.pushImage(1136,y,width,1,pixels+y*W+1136);
+    M5.Display.endWrite();
+}
+// No full-screen fills, blending or animation while OTA is erasing flash.
+// The progress strip is 4.7% of the display. Keep the same bounds on
+// hardware without a working PPA path.
+inline void installStrip(int percent) {
+    screen=views[4].canvas;
+    setup::installProgress(percent);
+    if(accelerated && present(304,496,672,64)) return;
+    const auto pixels=static_cast<lgfx::swap565_t *>(screen->getBuffer());
+    M5.Display.startWrite();
+    for(int y=496;y<560;y++) M5.Display.pushImage(304,y,672,1,pixels+y*W+304);
+    M5.Display.endWrite();
+}
 inline void render(const Snapshot &s,const Connection &link,bool capture=false) {
     refreshSoon=false;
+    bool installing=fw::action==fw::Action::Install;
+    if(installing && fw::installVisible) {
+        int progress=fw::percent.load();
+        if(progress!=setup::lastPercent) installStrip(progress);
+        setup::lastPercent=progress;
+        return;
+    }
+    motion::holdAnimation=installing;
     static int previousPage=-1;
     static bool wasOnline=false;
     static string previousHost;
@@ -689,7 +729,7 @@ inline void render(const Snapshot &s,const Connection &link,bool capture=false) 
     setup::editingOnly=false;
     bool switching=previousPage!=page || (page==4 && subpage!=setup::serial);
     subpage=setup::serial;
-    bool fade=((switching && previousPage>=0) || themeChanged || intro) && prefs::current.animate && !capture;
+    bool fade=!installing && ((switching && previousPage>=0) || themeChanged || intro) && prefs::current.animate && !capture;
     bool reset=styleChanged || switching || wasOnline!=link.online || previousHost!=s.host;
     if(styleChanged) {
         for(auto &view:views) view.ready=false;
@@ -710,7 +750,7 @@ inline void render(const Snapshot &s,const Connection &link,bool capture=false) 
         if(!hit) tabs();
         present(384,14,504,62);
     }
-    const bool live=prefs::current.animate && link.online;
+    const bool live=!installing && prefs::current.animate && link.online;
     const bool liveGraphs=page==0 && live;
     bool partial=!reset && accelerated && motion::worker && motion::scans && live;
     if(!hit && !paint(s,link,!capture,partial && liveGraphs && !capture)) { refreshSoon=true; return; }

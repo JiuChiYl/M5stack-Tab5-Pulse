@@ -1,15 +1,13 @@
 ## 中文
 
-- 新增 Pulse 波形启动动画，四款主题间可平滑过渡。
-- 版本列表支持连续滑动，接近底部时自动加载更早的版本。
-- 点击版本先查看更新说明，确认后才下载到 TF 卡。
-- 发现新版正式固件时，点击右上角的下载图标即可查看。
-- 修复传输完成后打开安装确认框时可能重启的问题。
+- 修复安装固件时的蓝白闪屏问题，保留实时进度和百分比。
+- 顶栏和在线更新使用 Tab5 自身的时钟。连接 Wi-Fi 即可自动校时，无需连接监控服务器。
+- 新增 设置 > 网络 > 日期和时间，支持手动校时和时区设置。校时成功后写入板载时钟。
+- 旧版负责本次安装，升级到 2.1.1 时仍可能闪屏。请保持供电并避开屏幕。旧版无法联网校时时可用 TF 离线包。
 
 ## English
 
-- A new Pulse startup animation and smooth transitions between all four themes.
-- Scroll through releases continuously. Older versions load as you approach the end.
-- Read the release notes before confirming a download to the TF card.
-- Tap the top-right update icon to see a newer stable firmware release.
-- Fixes a possible restart when opening the installation prompt after a transfer.
+- Keeps the screen refreshing during flash writes and shows installation progress as a percentage.
+- The clock and online updates work over Wi-Fi without a monitoring server.
+- Open Settings > Network > Date & time to set the UTC offset or enter the time manually. The hardware clock stores the corrected time.
+- The old installer may still flash the screen during this upgrade. Keep power connected and look away. Use the offline TF package if the old clock cannot sync.

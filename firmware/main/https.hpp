@@ -157,8 +157,13 @@ template<class Write>
 Error get(string url,const net::Extra &cfg,int limit,Write write,bool &more,const std::atomic<bool> &cancel) {
     more=false;
     if(!net::address) return Error::Offline;
-    for(int i=0;time(nullptr)<1704067200 && i<100 && !cancel;i++) vTaskDelay(pdMS_TO_TICKS(100));
-    if(time(nullptr)<1704067200) return Error::Clock;
+    for(int i=0;!pulseClock::ready() && i<180;++i) {
+        if(cancel) return Error::Cancel;
+        if(!net::address) return Error::Offline;
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    if(cancel) return Error::Cancel;
+    if(!pulseClock::ready()) return Error::Clock;
     for(int hop=0;hop<5;hop++) {
         if(cancel) return Error::Cancel;
         string host,path;

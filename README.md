@@ -2,7 +2,7 @@
 
 用 M5Stack Tab5 监看 Windows Server 上的 CPU、内存、网络、功耗、算力卡和 AI 模型。Node.js 服务端每秒推送一份状态。设备可同时连接 USB 和局域网，优先使用选中的来源，掉线时自动尝试另一条通道。
 
-[项目功能介绍](docs/PROJECT.md) · [2.1.0 更新说明](docs/RELEASE_NOTES.md) · [手动发布指南](docs/RELEASING.md)
+[项目功能介绍](docs/PROJECT.md) · [2.1.1 更新说明](docs/RELEASE_NOTES.md) · [手动发布指南](docs/RELEASING.md)
 
 ![总览，Tab5 实机使用 DEMO 模拟数据](docs/demo-0.png)
 
@@ -59,6 +59,14 @@ notepad.exe .env
 {"app":"Tab5Pulse","version":1,"theme":"mint","brightness":175,"source":"usb","animate":true,"lang":"en"}
 ```
 
+## 设备时间
+
+从 2.1.1 开始，顶栏显示 Tab5 的设备时间。黄色 Wi-Fi 标记表示设备已连上无线网络，暂时没收到服务器数据。只要 Wi-Fi 能访问互联网，就可以校时、查看发布列表和下载固件。无需配置 Windows Server、接入 USB 或保持采集程序运行。
+
+打开 **设置 → 网络 → 日期和时间**（Settings → Network → Date & time），可以查看时间来源并点「立即校时」。设备启动时读取板载时钟，Wi-Fi 取得 IP 后自动尝试三个 NTP 服务。校时后将 UTC 时间写入板载时钟。默认显示 UTC+08:00，点减号或加号按 15 分钟调整，留空日期输入区再点「保存」只改变时区。
+
+如果防火墙屏蔽 NTP，选好时区，输入当地年月日时分共 12 位数字，再点「保存」。例如 2026 年 12 月 16 日 09 时 05 分输入 `202612160905`。自动校时仍会在网络恢复后纠正偏差。GitHub 代理只转发 HTTPS，NTP 单独直连。若提示证书错误，请核对设备日期和时间。
+
 ## 更新与回退
 
 联网、USB 传输和离线更新都需要已挂载的 TF 卡。安装期间保持供电。项目没有预设仓库。制作 Release 的步骤见 [手动发布指南](docs/RELEASING.md)。
@@ -72,7 +80,9 @@ notepad.exe .env
 .\update-usb.ps1 -SerialPort COM10 -File C:\Downloads\tab5_pulse.bin
 ```
 
-> 2.0.1 用户可优先使用 TF 离线包规避旧版自动弹窗异常。关机取卡，解压 `Tab5-Pulse-v2.1.0-TF.zip`，将其中的 `PULSE5` 合并到卡根目录，保留原配置。开机进入 **设置 → 系统更新 → 已下载**，手动选择 2.1.0 后确认。旧版的列表外观和操作与新版有所不同。
+> 首次升级到 2.1.1 时，仍由旧版程序写入固件，可能出现强烈闪屏。确认后请避开屏幕，保持供电，等待自动重启。新显示刷新逻辑从 2.1.1 启动后生效。
+>
+> 旧版无法校时或仍运行 2.0.1 时，可关机取卡，解压 `Tab5-Pulse-v2.1.1-TF.zip`，将其中的 `PULSE5` 合并到卡根目录，保留已有配置。开机进入 **设置 → 系统更新 → 已下载**，选择 2.1.1 确认。TF 卡和 USB 传输不依赖网络时间，二者都由当前固件执行安装。
 
 ![更新确认示例](docs/demo-update.png)
 

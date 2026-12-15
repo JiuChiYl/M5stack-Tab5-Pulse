@@ -9,7 +9,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "esp_hosted.h"
-#include "esp_sntp.h"
+#include "device_clock.hpp"
 #include "lwip/inet.h"
 #include "nvs_flash.h"
 
@@ -41,6 +41,9 @@ inline void load() {
     storage=nvs_flash_init()==ESP_OK;
     if(!blob("settings",&config,sizeof(config),false)) config={};
     if(!blob("extra2",&extra,sizeof(extra),false)) extra={};
+    int offset;
+    if(blob("utc_offset",&offset,sizeof(offset),false) && pulseClock::validZone(offset))
+        pulseClock::zone=offset;
     config.ssid[32]=config.password[63]=config.url[128]=config.token[96]=0;
     extra.repo[144]=extra.proxy[128]=0;
     if(extra.mode>2) extra.mode=0;
@@ -62,6 +65,7 @@ inline void event(void*,esp_event_base_t base,int32_t id,void *data) {
         if(data) reason=static_cast<wifi_event_sta_disconnected_t*>(data)->reason;
     }
     if(base==IP_EVENT && id==IP_EVENT_STA_GOT_IP) {
+        pulseClock::resync=true;
         address=static_cast<ip_event_got_ip_t*>(data)->ip_info.ip.addr;
         reason=0;
     }
@@ -143,7 +147,7 @@ inline esp_err_t receive(esp_http_client_event_t *e) {
 }
 inline void worker(void*) {
     Credentials active{};
-    bool ready=initWifi(),sync=false;
+    bool ready=initWifi();
     Body body{static_cast<char*>(heap_caps_malloc(maxFrame+1,MALLOC_CAP_SPIRAM)),0};
     esp_http_client_handle_t client=nullptr;
     int64_t retry=0,poll=0;
@@ -171,14 +175,7 @@ inline void worker(void*) {
             if(*active.ssid && ms()>=retry) {error=join(active);stage=12;retry=ms()+10000;}
             continue;
         }
-        if(!sync) {
-            esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
-            esp_sntp_setservername(0,"pool.ntp.org");
-#if CONFIG_LWIP_SNTP_MAX_SERVERS > 1
-            esp_sntp_setservername(1,"ntp.aliyun.com");
-#endif
-            esp_sntp_init();sync=true;
-        }
+        pulseClock::serviceNetwork();
         if(!*active.url || usbActive || ms()<poll || !body.buffer) continue;
         poll=ms()+1000;
         if(!client) {

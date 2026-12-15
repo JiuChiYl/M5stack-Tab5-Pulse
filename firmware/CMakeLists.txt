@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 set(IDF_TARGET esp32p4)
-set(PROJECT_VER "2.1.0")
+set(PROJECT_VER "2.1.1")
 # esp_wifi_remote 1.6.5 ships a 5.5 Kconfig file, not a 5.5.4-specific file.
 if("$ENV{ESP_IDF_VERSION}" MATCHES "^5[.]5[.][0-9]+$")
     set(ENV{ESP_IDF_VERSION} "5.5")

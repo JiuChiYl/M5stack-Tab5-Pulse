@@ -32,6 +32,8 @@ struct Job { Action action; Item file; net::Extra options; int page; };
 inline QueueHandle_t jobs,done;
 inline Action action=Action::Idle;
 inline std::atomic<int> percent{0};
+// The UI acknowledges only after its final full-screen transfer has ended.
+inline std::atomic<bool> installVisible{false};
 inline std::atomic<bool> cancel{false};
 inline std::vector<Item> local,releases;
 inline int page=1;
@@ -179,6 +181,8 @@ inline Error publish(Item &file) {
 inline Error install(Item file) {
     auto valid=verify(file,".BIN");
     if(valid!=Error::Ok) return valid;
+    for(int n=0;!installVisible && n<500;n++) vTaskDelay(pdMS_TO_TICKS(10));
+    if(!installVisible) return Error::Busy;
     auto part=esp_ota_get_next_update_partition(nullptr);
     if(!part || file.size>part->size || part==esp_ota_get_running_partition()) return Error::Write;
     FILE *stream=fopen(path(file,".BIN").c_str(),"rb");
@@ -193,12 +197,15 @@ inline Error install(Item file) {
             fclose(stream); esp_ota_abort(handle); return Error::Write;
         }
         hash.add(buffer,n);
-        pos+=n; percent=pos*100/file.size;
+        pos+=n; percent=pos*99/file.size;
+        // Let idle, touch and progress processing run between sector writes.
+        if(pos%32768==0) vTaskDelay(1);
     }
     fclose(stream);
     hash.finish(actual);
     if(hexString(actual,32)!=file.digest) {esp_ota_abort(handle);return Error::Hash;}
     if(esp_ota_end(handle)!=ESP_OK || esp_ota_set_boot_partition(part)!=ESP_OK) return Error::Write;
+    percent=100;
     return Error::Ok;
 }
 inline Error parse(const char *raw,const string &repo,Result &r) {
@@ -288,6 +295,7 @@ inline void worker(void*) {
 }
 inline bool run(Action request,const Item &file={},int number=1,const char *repo=nullptr) {
     if(action!=Action::Idle || !jobs) return false;
+    if(request==Action::Install) installVisible=false;
     auto j=new Job{request,file,net::extra,number};
     if(repo && request==Action::Probe) snprintf(j->options.repo,sizeof(j->options.repo),"%s",repo);
     cancel=false;percent=0;action=request;

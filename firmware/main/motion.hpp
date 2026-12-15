@@ -21,8 +21,13 @@ inline QueueHandle_t frames=nullptr;
 inline SemaphoreHandle_t gate=nullptr;
 inline volatile uint32_t scans=0;
 inline std::atomic<uint32_t> painted{0}, graphs{0}, worst{0};
-inline bool IRAM_ATTR onScan(esp_lcd_panel_handle_t,esp_lcd_dpi_panel_event_data_t*,void*) {
+// DSI now also calls us while flash is being erased. Keep the scanout path
+// in internal memory and don't schedule the PSRAM animation task during OTA.
+inline std::atomic<bool> holdAnimation{false};
+static_assert(std::atomic<bool>::is_always_lock_free);
+static bool IRAM_ATTR onScan(esp_lcd_panel_handle_t,esp_lcd_dpi_panel_event_data_t*,void*) {
     scans=scans+1;
+    if(holdAnimation.load(std::memory_order_relaxed)) return false;
     BaseType_t wake=pdFALSE;
     vTaskNotifyGiveFromISR(worker,&wake);
     return wake==pdTRUE;
@@ -176,7 +181,7 @@ inline void init() {
     if(xTaskCreatePinnedToCore(animate,"pulse-draw",12288,nullptr,4,&worker,1)!=pdPASS) return;
     esp_lcd_dpi_panel_event_callbacks_t cb{};
     cb.on_refresh_done=onScan;
-    esp_lcd_dpi_panel_register_event_callbacks(DsiAccess::handle(*panel),&cb,nullptr);
+    ESP_ERROR_CHECK(esp_lcd_dpi_panel_register_event_callbacks(DsiAccess::handle(*panel),&cb,nullptr));
 }
 inline void pause() { if(gate) xSemaphoreTake(gate,portMAX_DELAY); }
 inline void resume(const History &data,bool overview,bool live,bool reset) {
