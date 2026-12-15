@@ -1,0 +1,15 @@
+backups/
+.local/
+dist/
+/update-packages/
+*.log
+*.pid
+.env
+.env.*
+!.env.example
+node_modules/
+firmware/build/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
+*.local.json

@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.16)
+set(IDF_TARGET esp32p4)
+set(PROJECT_VER "2.1.0")
+# esp_wifi_remote 1.6.5 ships a 5.5 Kconfig file, not a 5.5.4-specific file.
+if("$ENV{ESP_IDF_VERSION}" MATCHES "^5[.]5[.][0-9]+$")
+    set(ENV{ESP_IDF_VERSION} "5.5")
+endif()
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(tab5_pulse)
+if(NOT CONFIG_ESP32P4_TAB5_C6_BOARD OR NOT CONFIG_ESP_HOSTED_SDIO_SLOT_1)
+    message(FATAL_ERROR "Expected Tab5 C6 and SDIO slot 1. Reconfigure from sdkconfig.defaults in an ESP-IDF 5.5 environment.")
+endif()

@@ -1,0 +1,11 @@
+{
+  "name": "fonts",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": { "build": "node build.cjs" },
+  "dependencies": {
+    "@expo-google-fonts/manrope": "^0.4.3",
+    "@expo-google-fonts/noto-sans-sc": "^0.4.4",
+    "@napi-rs/canvas": "^1.2.1"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "tab5-pulse",
+  "private": true,
+  "version": "2.0.1",
+  "type": "module",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/main.js",
+    "test": "node --test",
+    "benchmark": "node --env-file-if-exists=.env src/benchmark.js",
+    "firmware": "node --env-file-if-exists=.env src/firmware.js",
+    "sample": "node --env-file-if-exists=.env src/main.js --once"
+  },
+  "dependencies": {
+    "serialport": "^13.0.0"
+  }
+}
