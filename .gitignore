@@ -1,6 +1,5 @@
 backups/
 .local/
-dist/
 /update-packages/
 *.log
 *.pid
